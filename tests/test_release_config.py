@@ -31,8 +31,10 @@ class ReleaseConfigTest(unittest.TestCase):
                 ROOT / "java-logger" / "README.md",
                 ROOT / "java-logger" / "BUILD_GUIDE.md"]
         text = "\n".join(p.read_text(errors="ignore") for p in docs if p.exists())
-        self.assertRegex(text, re.compile(r"hitorro-maven", re.I),
-                         "no release steps mention hitorro-maven")
+        # assertTrue, not assertRegex: assertRegex dumps the whole document
+        # into the failure message, which is noise (and trips output filters).
+        self.assertTrue(re.search(r"hitorro-maven", text, re.I),
+                        "no release steps mention hitorro-maven")
 
 
 if __name__ == "__main__":
