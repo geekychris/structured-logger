@@ -29,6 +29,46 @@ PROPERTY_MINIMUMS = {
     "spark.version": "3.5.8",
     "flink.version": "1.20.4",
 }
+# Transitive pins that every build root must carry in <dependencyManagement>.
+# root pom -> {ga: minimum}. Jetty stays on the 9.4 line (12.x is jakarta-only).
+_COMMON = {
+    "io.netty:netty-bom": "4.1.137",
+    "com.fasterxml.jackson.core:jackson-core": "2.18.11",
+    "com.fasterxml.jackson.core:jackson-databind": "2.18.11",
+    "org.apache.kafka:kafka-clients": "3.9.2",
+    "org.apache.avro:avro": "1.11.4",
+    "commons-io:commons-io": "2.14.0",
+    "org.apache.commons:commons-lang3": "3.18.0",
+    "org.apache.commons:commons-compress": "1.26.0",
+    "org.xerial.snappy:snappy-java": "1.1.10.9",
+    "org.lz4:lz4-java": "1.8.1",
+    "com.google.guava:guava": "33.7.2",
+}
+_HADOOPISH = {
+    "com.google.protobuf:protobuf-java": "3.25.5",
+    "org.apache.logging.log4j:log4j-core": "2.25.4",
+    "org.apache.logging.log4j:log4j-api": "2.25.5",
+    "org.codehaus.jettison:jettison": "1.5.4",
+    "commons-beanutils:commons-beanutils": "1.11.0",
+    "org.apache.commons:commons-configuration2": "2.15.0",
+    "org.apache.ivy:ivy": "2.5.2",
+    "com.nimbusds:nimbus-jose-jwt": "9.37.4",
+    "org.apache.zookeeper:zookeeper": "3.7.2",
+    "org.eclipse.jetty:jetty-server": "9.4.57",
+    "org.eclipse.jetty:jetty-security": "9.4.57",
+    "org.eclipse.jetty:jetty-xml": "9.4.52",
+    "org.eclipse.jetty:jetty-http": "9.4.57",
+    "io.airlift:aircompressor": "2.0.3",
+    "org.apache.kerby:kerb-server": "2.1.2",
+    "org.apache.kerby:kerby-asn1": "2.1.2",
+    "dnsjava:dnsjava": "3.6.0",
+}
+REQUIRED_PINS = {
+    "java-logger/pom.xml": {**_COMMON, **_HADOOPISH, "org.apache.flink:flink-table-api-java": "1.20.4"},
+    "spark-consumer/pom.xml": {**_COMMON, **_HADOOPISH,
+                               "org.apache.spark:spark-network-common_2.12": "3.5.8"},
+    "flink-tutorial/examples/pom.xml": {**_COMMON, "org.apache.flink:flink-table-api-java": "1.20.4"},
+}
 POMS = [
     "java-logger/pom.xml",
     "java-logger/core/pom.xml",
@@ -41,7 +81,9 @@ POMS = [
 
 
 def vkey(v):
-    return [int(x) if x.isdigit() else 0 for x in re.split(r"[.\-]", v)[:4]]
+    """Numeric components only, so 4.1.137.Final / 33.7.2-jre / 9.4.57.v20241219 compare right."""
+    nums = [int(x) for x in re.findall(r"\d+", v.split("-")[0])]
+    return nums + [0] * (4 - len(nums))
 
 
 def props(path):
@@ -72,6 +114,19 @@ def collect():
                 yield rel, f"{g}:{a}", resolve(v.strip(), merged), merged
 
 
+def collect_managed():
+    """Like collect(), but only <dependencyManagement> entries (BOM imports included)."""
+    _, parent_props = props(ROOT / "java-logger/pom.xml")
+    for rel in POMS:
+        root, p = props(ROOT / rel)
+        merged = dict(parent_props) if rel.startswith("java-logger/") else {}
+        merged.update(p)
+        for dep in root.iterfind(f"{NS}dependencyManagement/{NS}dependencies/{NS}dependency"):
+            g, a, v = (dep.findtext(f"{NS}{t}") for t in ("groupId", "artifactId", "version"))
+            if g and a and v:
+                yield rel, f"{g}:{resolve(a, merged)}", resolve(v.strip(), merged), merged
+
+
 class DependencyVersions(unittest.TestCase):
     def test_declared_versions_meet_fixed_minimums(self):
         bad = []
@@ -79,6 +134,26 @@ class DependencyVersions(unittest.TestCase):
             if ga in MINIMUMS and vkey(ver) < vkey(MINIMUMS[ga]):
                 bad.append(f"{rel}: {ga} {ver} < {MINIMUMS[ga]}")
         self.assertEqual([], bad, "vulnerable dependency versions:\n" + "\n".join(bad))
+
+    def test_dependency_management_pins_present_and_fixed(self):
+        bad = []
+        pins = {}
+        for rel, ga, ver, _ in collect_managed():
+            pins[(rel, ga)] = ver
+        for rel, required in REQUIRED_PINS.items():
+            for ga, minimum in required.items():
+                ver = pins.get((rel, ga))
+                if ver is None:
+                    bad.append(f"{rel}: {ga} is not pinned (need >= {minimum})")
+                elif vkey(ver) < vkey(minimum):
+                    bad.append(f"{rel}: {ga} pinned {ver} < {minimum}")
+        self.assertEqual([], bad, "missing or vulnerable pins:\n" + "\n".join(bad))
+
+    def test_vkey_handles_qualifiers(self):
+        self.assertGreater(vkey("4.1.137.Final"), vkey("4.1.87.Final"))
+        self.assertGreater(vkey("9.4.58.v20250814"), vkey("9.4.57"))
+        self.assertGreater(vkey("33.7.2-jre"), vkey("32.0.0"))
+        self.assertLess(vkey("1.1.10.4"), vkey("1.1.10.9"))
 
     def test_framework_version_properties_meet_minimums(self):
         bad = []
