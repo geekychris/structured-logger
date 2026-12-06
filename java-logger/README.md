@@ -413,3 +413,41 @@ a Kafka sink. The four pre-existing generated loggers
 `UserActivityLogLogger`) compile and run unmodified. Setting
 `STRUCTURED_LOG_SINKS` opts the same loggers into the new sink mix without
 regenerating code.
+
+## Releasing to hitorro-maven
+
+Consumers such as enterprise social's `social-app` resolve
+`com.logging:structured-logging-core` (and sidecar / stream-processor) from the
+[hitorro-maven](https://github.com/geekychris/hitorro-maven) repository, served at
+`https://raw.githubusercontent.com/geekychris/hitorro-maven/main/`. It is a plain
+git repo, so a release is "deploy into a clone, then commit and push the clone".
+
+1. Set the release version in `java-logger/pom.xml` (parent `<version>`, and the
+   `<parent>` version in `core`, `sidecar`, `stream-processor`); e.g.
+   `mvn -B versions:set -DnewVersion=1.1.0 -DprocessAllModules` from `java-logger/`.
+2. Clone the repo and make sure the version does not exist yet. **Never overwrite
+   a released version**; bump the version instead.
+   ```bash
+   git clone https://github.com/geekychris/hitorro-maven.git ~/hitorro-maven
+   ls ~/hitorro-maven/com/logging/structured-logging-core/1.1.0 && echo "already released: bump version"
+   ```
+3. Build, test and deploy the parent and library modules (demos are not published):
+   ```bash
+   cd java-logger
+   mvn -B clean deploy -pl .,core,sidecar,stream-processor \
+       -Dhitorro.maven.dir=$HOME   # parent dir of the hitorro-maven clone
+   ```
+   (`hitorro.maven.dir` defaults to `~`, so the target is `~/hitorro-maven`.)
+4. Commit and push the clone:
+   ```bash
+   cd ~/hitorro-maven && git add com/logging && git commit -m "Release com.logging 1.1.0" && git push
+   ```
+5. Verify, with only Central and hitorro-maven configured:
+   ```bash
+   mvn -B dependency:get -Dartifact=com.logging:structured-logging-core:1.1.0 \
+       -DremoteRepositories=https://raw.githubusercontent.com/geekychris/hitorro-maven/main/
+   ```
+
+Note: hitorro-maven previously only held `com/logging/structured-logging-java`,
+the older coordinates of this library. The current artifactIds are
+`structured-logging-core`, `-sidecar` and `-stream-processor`.
